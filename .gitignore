@@ -1,0 +1,5 @@
+node_modules/
+outputs/
+adqq_auth_state.json
+.env
+.DS_Store

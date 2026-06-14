@@ -1,0 +1,21 @@
+{
+  "name": "adqq-path-crawler",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "login": "node scripts/adqq-login.mjs",
+    "crawl": "node scripts/adqq-crawl.mjs",
+    "build:index": "node scripts/build-path-index.mjs",
+    "build:graph": "node scripts/build-function-graph.mjs",
+    "query:index": "node scripts/query-path-index.mjs",
+    "analyze:tree": "node scripts/analyze-path-tree.mjs",
+    "test:agent": "node scripts/test-llm-agent.mjs",
+    "test:deepseek": "node scripts/test-deepseek-connection.mjs",
+    "capture:static": "node scripts/capture-static-paths.mjs",
+    "install:browsers": "playwright install chromium"
+  },
+  "dependencies": {
+    "playwright": "^1.54.2"
+  }
+}

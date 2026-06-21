@@ -12,6 +12,7 @@
     "analyze:tree": "node scripts/analyze-path-tree.mjs",
     "test:agent": "node scripts/test-llm-agent.mjs",
     "test:deepseek": "node scripts/test-deepseek-connection.mjs",
+    "notify:feishu": "node scripts/feishu-notify.mjs",
     "capture:static": "node scripts/capture-static-paths.mjs",
     "install:browsers": "playwright install chromium"
   },

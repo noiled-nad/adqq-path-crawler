@@ -68,7 +68,9 @@ function inferSemanticPath(node) {
 
 function inferLabel(node) {
   const semanticPath = inferSemanticPath(node);
+  const pathDocLabel = cleanLabel(String(node.pathDoc?.pathText || '').split(/\s*>\s*/).filter(Boolean).at(-1));
   return (
+    pathDocLabel ||
     semanticPath.at(-1) ||
     cleanLabel(node.pageContext?.page) ||
     cleanLabel(asArray(node.headings)[0]) ||
@@ -77,10 +79,65 @@ function inferLabel(node) {
   );
 }
 
+function compactEffect(effect = {}) {
+  const added = effect.added || {};
+  const target = effect.targetSummary || {};
+  return {
+    added: {
+      sections: unique(added.sections || [], 40),
+      selectedTabs: unique(added.selectedTabs || [], 40),
+      fields: unique(added.fields || [], 80),
+      options: unique(added.options || [], 80),
+      visibleElements: unique(added.visibleElements || [], 120),
+      tableHeaders: unique(added.tableHeaders || [], 80),
+      descriptions: unique(added.descriptions || [], 60),
+      emptyStates: unique(added.emptyStates || [], 40),
+      metrics: unique(added.metrics || [], 60),
+      branches: unique(added.branches || [], 80),
+      openableControls: unique(added.openableControls || [], 80),
+      blockedActions: unique(added.blockedActions || [], 60),
+      permissionEntries: unique(added.permissionEntries || [], 40),
+      clickables: unique(added.clickables || [], 100),
+    },
+    targetSummary: effect.targetSummary
+      ? {
+          url: target.url || '',
+          signature: target.signature || '',
+          hasOverlay: Boolean(target.hasOverlay),
+          overlayTitles: unique(target.overlayTitles || [], 10),
+          headings: unique(target.headings || [], 20),
+          selectedTabs: unique(target.selectedTabs || [], 40),
+          fields: unique(target.fields || [], 80),
+          options: unique(target.options || [], 80),
+          visibleElements: unique(target.visibleElements || [], 160),
+          tableHeaders: unique(target.tableHeaders || [], 120),
+          descriptions: unique(target.descriptions || [], 80),
+          emptyStates: unique(target.emptyStates || [], 60),
+          metrics: unique(target.metrics || [], 80),
+          clickables: unique(target.clickables || [], 120),
+          blockedActions: unique(target.blockedActions || [], 60),
+          permissionEntries: unique(target.permissionEntries || [], 40),
+        }
+      : null,
+    validationMessages: unique(effect.validationMessages || [], 20),
+    successSignals: unique(effect.successSignals || [], 10),
+    blockedRequests: asArray(effect.blockedRequests)
+      .map((request) => ({
+        method: request.method || '',
+        url: normalizeText(request.url || '', 200),
+        resourceType: request.resourceType || '',
+      }))
+      .slice(0, 20),
+  };
+}
+
 function compactAction(action) {
   return {
     text: cleanLabel(action?.text),
     href: action?.href || '',
+    region: action?.region || '',
+    groupRole: action?.groupRole || '',
+    groupLabel: cleanLabel(action?.groupLabel || ''),
     intent: action?.agentIntent || action?.intent || '',
     risk: action?.agentRisk || action?.risk || '',
     edgeType: inferEdgeType(action),
@@ -111,10 +168,35 @@ function compactCatalog(catalog = {}) {
     selectedTabs: unique(catalog.selectedTabs, 80),
     fields: unique(catalog.fields, 160),
     options: unique(catalog.options, 160),
+    visibleElements: asArray(catalog.visibleElements)
+      .map((item) => ({
+        kind: item.kind || 'text',
+        text: cleanLabel(item.text, 80),
+        region: item.region || 'unknown',
+        groupRole: item.groupRole || 'unknown',
+        groupLabel: cleanLabel(item.groupLabel || ''),
+        inViewport: Boolean(item.inViewport),
+      }))
+      .filter((item) => item.text)
+      .slice(0, 240),
+    visibleTexts: unique(catalog.visibleTexts, 240),
+    tableHeaders: unique(catalog.tableHeaders, 120),
+    descriptions: unique(catalog.descriptions, 120),
+    emptyStates: unique(catalog.emptyStates, 80),
+    metrics: unique(catalog.metrics, 120),
     branches: asArray(catalog.branches).map(compactAction).filter((item) => item.text).slice(0, 80),
     openableControls: asArray(catalog.openableControls).map(compactAction).filter((item) => item.text).slice(0, 80),
     permissionEntries: asArray(catalog.permissionEntries).map(compactAction).filter((item) => item.text).slice(0, 40),
     blockedActions: asArray(catalog.blockedActions).map(compactAction).filter((item) => item.text).slice(0, 120),
+    regions: asArray(catalog.regions)
+      .map((item) => ({
+        region: item.region || 'unknown',
+        groupRole: item.groupRole || 'unknown',
+        groupLabel: cleanLabel(item.groupLabel || ''),
+        count: Number(item.count) || 0,
+        examples: unique(item.examples || [], 8),
+      }))
+      .slice(0, 80),
     rankedCandidateTexts: unique(catalog.rankedCandidateTexts, 120),
   };
 }
@@ -167,8 +249,9 @@ function nodeToFunctionNode(node, incomingEdges) {
   };
 }
 
-function edgeToFunctionEdge(edge) {
+function edgeToFunctionEdge(edge, rawNodesById = new Map()) {
   const edgeType = edge.edgeType && edge.edgeType !== 'unknown' ? edge.edgeType : inferEdgeType(edge.action);
+  const effect = edge.effect || synthesizeEffectFromNodes(edge, rawNodesById);
   return {
     from: edge.from,
     to: edge.to_node,
@@ -179,8 +262,90 @@ function edgeToFunctionEdge(edge) {
     promoteToChild: edge.promoteToChild ?? edge.action?.promoteToChild ?? true,
     status: edge.status,
     action: compactAction(edge.action),
+    effect: compactEffect(effect || {}),
     error: edge.error || null,
   };
+}
+
+function synthesizeEffectFromNodes(edge, rawNodesById) {
+  const from = rawNodesById.get(edge.from);
+  const target = rawNodesById.get(edge.to_node || edge.duplicate_of);
+  if (!target) {
+    return {
+      added: {},
+      targetSummary: null,
+      validationMessages: edge.validationMessages || edge.runtimeGuard?.validationMessages || [],
+      successSignals: edge.runtimeGuard?.successSignals || [],
+      blockedRequests: edge.runtimeGuard?.blockedRequests || [],
+    };
+  }
+  const before = comparableNodeTexts(from);
+  const after = comparableNodeTexts(target);
+  const added = {};
+  for (const key of Object.keys(after)) added[key] = diffTexts(before[key] || [], after[key] || [], 100);
+  return {
+    added,
+    targetSummary: {
+      url: target.url,
+      signature: target.signature,
+      hasOverlay: Boolean(target.hasOverlay),
+      overlayTitles: target.overlayTitles || [],
+      headings: target.headings || [],
+      selectedTabs: target.selectedTabs || [],
+      fields: after.fields || [],
+      options: after.options || [],
+      visibleElements: after.visibleElements || [],
+      tableHeaders: after.tableHeaders || [],
+      descriptions: after.descriptions || [],
+      emptyStates: after.emptyStates || [],
+      metrics: after.metrics || [],
+      clickables: after.clickables || [],
+      blockedActions: after.blockedActions || [],
+      permissionEntries: after.permissionEntries || [],
+    },
+    validationMessages: edge.validationMessages || edge.runtimeGuard?.validationMessages || [],
+    successSignals: edge.runtimeGuard?.successSignals || [],
+    blockedRequests: edge.runtimeGuard?.blockedRequests || [],
+  };
+}
+
+function comparableNodeTexts(node = {}) {
+  return {
+    sections: unique([...(node.elementCatalog?.sections || []), ...(node.headings || [])], 160),
+    selectedTabs: unique([...(node.elementCatalog?.selectedTabs || []), ...(node.selectedTabs || [])], 160),
+    fields: unique(node.elementCatalog?.fields || [], 200),
+    options: unique(node.elementCatalog?.options || node.optionTexts || [], 200),
+    visibleElements: unique(asArray(node.elementCatalog?.visibleElements).map((item) => item.text), 240),
+    tableHeaders: unique(node.elementCatalog?.tableHeaders || [], 160),
+    descriptions: unique(node.elementCatalog?.descriptions || [], 160),
+    emptyStates: unique(node.elementCatalog?.emptyStates || [], 120),
+    metrics: unique(node.elementCatalog?.metrics || [], 160),
+    branches: unique(asArray(node.elementCatalog?.branches).map((item) => item.text), 200),
+    openableControls: unique(asArray(node.elementCatalog?.openableControls).map((item) => item.text), 200),
+    blockedActions: unique(
+      [
+        ...asArray(node.elementCatalog?.blockedActions).map((item) => item.text),
+        ...asArray(node.blockedEdges).map((item) => item.action?.text),
+      ],
+      200
+    ),
+    permissionEntries: unique(asArray(node.elementCatalog?.permissionEntries).map((item) => item.text), 100),
+    clickables: unique(asArray(node.clickables).map((item) => item.text), 240),
+  };
+}
+
+function diffTexts(beforeValues, afterValues, maxItems = 80) {
+  const before = new Set((beforeValues || []).map((item) => normalizeText(item, 120)).filter(Boolean));
+  const result = [];
+  const seen = new Set();
+  for (const value of afterValues || []) {
+    const text = normalizeText(value, 120);
+    if (!text || before.has(text) || seen.has(text)) continue;
+    seen.add(text);
+    result.push(text);
+    if (result.length >= maxItems) break;
+  }
+  return result;
 }
 
 function buildHierarchy(nodeId, functionNodesById, childrenByNode, seen = new Set()) {
@@ -198,12 +363,26 @@ function buildHierarchy(nodeId, functionNodesById, childrenByNode, seen = new Se
       sections: node?.elementCatalog?.sections?.slice(0, 8) || [],
       fields: node?.elementCatalog?.fields?.slice(0, 16) || [],
       options: node?.elementCatalog?.options?.slice(0, 16) || [],
+      visibleTexts: node?.elementCatalog?.visibleTexts?.slice(0, 16) || [],
+      tableHeaders: node?.elementCatalog?.tableHeaders?.slice(0, 12) || [],
+      descriptions: node?.elementCatalog?.descriptions?.slice(0, 8) || [],
+      emptyStates: node?.elementCatalog?.emptyStates?.slice(0, 8) || [],
       permissionEntries: node?.elementCatalog?.permissionEntries?.map((item) => item.text).slice(0, 8) || [],
       blockedActions: node?.blockedActions?.map((item) => item.text).slice(0, 12) || [],
     },
     children: asArray(childrenByNode.get(nodeId)).map((edge) => ({
       edgeText: edge.text,
       edgeType: edge.edgeType,
+      effect: edge.effect
+        ? {
+            addedFields: edge.effect.added?.fields?.slice(0, 12) || [],
+            addedOptions: edge.effect.added?.options?.slice(0, 12) || [],
+            addedVisible: edge.effect.added?.visibleElements?.slice(0, 12) || [],
+            addedTableHeaders: edge.effect.added?.tableHeaders?.slice(0, 12) || [],
+            addedDescriptions: edge.effect.added?.descriptions?.slice(0, 8) || [],
+            addedClickables: edge.effect.added?.clickables?.slice(0, 12) || [],
+          }
+        : null,
       to: buildHierarchy(edge.to, functionNodesById, childrenByNode, new Set(seen)),
     })),
   };
@@ -228,16 +407,17 @@ async function main() {
 
   const incomingByNode = new Map(nodes.map((node) => [node.id, []]));
   const childrenByNode = new Map(nodes.map((node) => [node.id, []]));
+  const rawNodesById = new Map(nodes.map((node) => [node.id, node]));
   for (const edge of edges) {
     if (edge.to_node && incomingByNode.has(edge.to_node)) incomingByNode.get(edge.to_node).push(edge);
     if (edge.status === 'new_state' && edge.to_node && childrenByNode.has(edge.from)) {
-      childrenByNode.get(edge.from).push(edgeToFunctionEdge(edge));
+      childrenByNode.get(edge.from).push(edgeToFunctionEdge(edge, rawNodesById));
     }
   }
 
   const functionNodes = nodes.map((node) => nodeToFunctionNode(node, incomingByNode.get(node.id) || []));
   const functionNodesById = new Map(functionNodes.map((node) => [node.id, node]));
-  const functionEdges = edges.map(edgeToFunctionEdge);
+  const functionEdges = edges.map((edge) => edgeToFunctionEdge(edge, rawNodesById));
   const rootId = nodes[0]?.id || 'n0';
 
   const graph = {

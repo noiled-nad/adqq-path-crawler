@@ -44,11 +44,28 @@ function tokenize(text) {
   return [...new Set([...latin, ...grams])];
 }
 
+function normalizeCompact(text) {
+  return String(text || '').toLowerCase().replace(/\s+/g, '');
+}
+
 function scoreDocument(query, doc) {
   const queryTokens = tokenize(query);
+  const compactQuery = normalizeCompact(query);
+  const targetElement = normalizeCompact(doc.targetElement || doc.targetElementLabel || '');
+  const actionText = normalizeCompact(doc.revealAction?.text || doc.action?.text || '');
   const text = String(doc.searchText || '').toLowerCase();
   const pathText = String(doc.pathText || '').toLowerCase();
   let score = 0;
+
+  if (doc.source === 'element_effect') score += 18;
+  else if (doc.source === 'edge_effect') score += 8;
+
+  if (targetElement && compactQuery) {
+    if (targetElement === compactQuery) score += 90;
+    else if (targetElement.includes(compactQuery) || compactQuery.includes(targetElement)) score += 55;
+  }
+
+  if (actionText && compactQuery && actionText.includes(compactQuery)) score += 20;
 
   for (const token of queryTokens) {
     if (!token) continue;
@@ -60,7 +77,7 @@ function scoreDocument(query, doc) {
     if (keyword && query.includes(keyword)) score += 25;
   }
 
-  if (doc.inCreateFlow) score -= 3;
+  if (doc.inCreateFlow && doc.source !== 'element_effect') score -= 3;
   score += Math.min(doc.depth, 5);
   return score;
 }
@@ -77,6 +94,11 @@ async function main() {
   for (const [i, item] of ranked.entries()) {
     console.log(`${i + 1}. score=${item.score} ${item.doc.pathText}`);
     console.log(`   url=${item.doc.url}`);
+    if (item.doc.targetElement) {
+      console.log(
+        `   target=${item.doc.targetElement} (${item.doc.targetElementKind || 'element'}) reveal=${item.doc.revealPathText}`
+      );
+    }
     if (item.doc.evidence?.length) {
       console.log(`   evidence=${item.doc.evidence.slice(0, 8).join(' / ')}`);
     }

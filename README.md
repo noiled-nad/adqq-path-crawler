@@ -19,6 +19,26 @@ npm run login -- --url "https://ad.qq.com/atlas/70296195/overview/index?type=sma
 
 脚本会打开一个可见浏览器窗口。扫码登录并确认进入投放端后，回到终端按 Enter，登录态会保存到 `adqq_auth_state.json`。
 
+如果 `storageState` 登录态打开页面后总是空壳，优先使用持久 Chrome profile：
+
+```bash
+npm run login -- \
+  --url "https://ad.qq.com/atlas/70296195/overview/index?type=smart_delivery_display&tab=adgroup" \
+  --channel chrome \
+  --user-data-dir outputs/adqq_chrome_profile
+```
+
+后续爬取时传入同一个 profile：
+
+```bash
+npm run crawl -- \
+  --start-url "https://ad.qq.com/atlas/70296195/overview/index?type=smart_delivery_display&tab=adgroup" \
+  --channel chrome \
+  --user-data-dir outputs/adqq_chrome_profile
+```
+
+持久 profile 会保留比 `adqq_auth_state.json` 更完整的浏览器侧状态，包括 IndexedDB、sessionStorage、Service Worker 缓存等；`adqq_auth_state.json` 仍会被保存，方便排查和兼容旧流程。
+
 ## 3. 执行 BFS 探索
 
 ```bash
@@ -61,6 +81,38 @@ npm run crawl -- \
 ```
 
 Agent 只参与候选排序和降噪，不能覆盖规则安全门禁。保存、提交、发布、投放、付款、删除、最终创建等动作仍然会在规则层被阻断。
+
+## 4.1 通过飞书叫你手机确认
+
+适合在爬取遇到扫码、手机确认、人工选择时，让 Codex 通过飞书自定义机器人发一条手机通知。
+
+在 `.env` 中配置：
+
+```bash
+FEISHU_BOT_WEBHOOK=https://open.feishu.cn/open-apis/bot/v2/hook/...
+FEISHU_BOT_SECRET=
+```
+
+如果自定义机器人开启了签名校验，填入 `FEISHU_BOT_SECRET`。发送测试通知：
+
+```bash
+npm run notify:feishu -- \
+  --title "Codex 需要你手机确认" \
+  --message "请打开腾讯广告/飞书，在手机上完成当前确认，然后回到 Codex 继续。" \
+  --level warning
+```
+
+带链接：
+
+```bash
+npm run notify:feishu -- \
+  --title "需要打开页面" \
+  --message "请在手机上查看并确认。" \
+  --url "https://ad.qq.com/" \
+  --level info
+```
+
+安全建议：先只做“通知/叫人”，不要让飞书直接执行本机命令。若要做飞书反向控制，应单独实现一个本地 bridge，并且只允许白名单动作，例如 `pause`、`resume`、`send-notification`、`approve-readonly-step`，不要开放任意 shell 或文件读写。
 
 当前 Agent 是“当前节点动作判别器”，不是 Computer Use Agent。脚本负责历史树、回放、去重、状态签名和安全执行；LLM 每次只看当前节点的精简摘要和当前候选列表，输出短码 JSON：
 

@@ -14,6 +14,7 @@ later：筛选、查看、重复但可能改变状态的控件。
 drop：客服、帮助、账号、通知、刷新、回到当前页、无探索价值项。
 unsafe/drop：提交、保存、发布、支付、删除、确认、最终创建。
 授权入口标 perm，不要当普通可点项。
+候选里的 rg/gr 是区域和分组短码；main/card/form/modal 通常比 global/side 更像当前局部功能入口。
 
 只输出 JSON object，不要 Markdown，不要 notes/reason/解释。
 可稀疏返回：只返回需要覆盖脚本默认判断的候选。
@@ -424,6 +425,8 @@ function compactCandidateForAgent(candidate, index) {
     o: candidate.inOverlay ? 1 : 0,
     v: candidate.inViewport === false ? 0 : 1,
     y: rectBucket(candidate.rect?.y),
+    rg: regionCode(candidate.region),
+    gr: groupRoleCode(candidate.groupRole),
   };
 }
 
@@ -499,6 +502,28 @@ function rectBucket(y) {
   if (value < 360) return 'upper';
   if (value < 700) return 'middle';
   return 'lower';
+}
+
+function regionCode(value) {
+  const text = String(value || '').toLowerCase();
+  const map = {
+    global_nav: 'global',
+    side_nav: 'side',
+    main_content: 'main',
+    overlay: 'modal',
+  };
+  return map[text] || text.slice(0, 12) || '';
+}
+
+function groupRoleCode(value) {
+  const text = String(value || '').toLowerCase();
+  const map = {
+    form_group: 'form',
+    modal_picker: 'picker',
+    table_row: 'row',
+    nav_group: 'nav',
+  };
+  return map[text] || text.slice(0, 12) || '';
 }
 
 function hashJson(value) {
